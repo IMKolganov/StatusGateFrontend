@@ -680,7 +680,7 @@ export function DataGatePage() {
                 onChange={(e) => setSyncNames(e.target.checked)}
                 disabled={busy !== null}
               />
-              Синхронизировать имена сервисов и серверов
+              Sync service and server names
             </label>
             <label className="checkbox-row">
               <input
@@ -689,7 +689,7 @@ export function DataGatePage() {
                 onChange={(e) => setRefreshConfigs(e.target.checked)}
                 disabled={busy !== null}
               />
-              Обновить / выпустить OVPN и Xray конфиги (CN)
+              Refresh / issue OVPN and Xray configs (CN)
             </label>
             <label className="checkbox-row">
               <input
@@ -698,7 +698,7 @@ export function DataGatePage() {
                 onChange={(e) => setImportNew(e.target.checked)}
                 disabled={busy !== null}
               />
-              Импортировать новые серверы (создаёт сервисы без истории — только если их ещё нет)
+              Import new servers (creates services without history — only if they do not exist yet)
             </label>
             <label className="checkbox-row">
               <input
@@ -711,7 +711,7 @@ export function DataGatePage() {
                 }}
                 disabled={busy !== null || removedLocal.length === 0}
               />
-              Деактивировать сервисы, удалённые из DataGate (история сохранится)
+              Deactivate services removed from DataGate (history is kept)
             </label>
             {admin && (
               <label className="checkbox-row">
@@ -725,7 +725,7 @@ export function DataGatePage() {
                   }}
                   disabled={busy !== null || removedLocal.length === 0}
                 />
-                Удалить сервисы, удалённые из DataGate (без восстановления истории)
+                Delete services removed from DataGate (history cannot be restored)
               </label>
             )}
             {canEdit && (
