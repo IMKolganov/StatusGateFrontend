@@ -5,9 +5,10 @@ import {
   type DatagateImportResponse,
   type DatagateIntegration,
   type DatagatePreview,
+  type EntityChangeLog,
   type Project,
 } from '../api/client'
-import { canManageCatalog } from '../auth/roles'
+import { canManageCatalog, isAdmin } from '../auth/roles'
 import { useAuth } from '../auth/useAuth'
 import { AdminLayout } from '../components/AdminLayout'
 import './admin.css'
@@ -21,12 +22,29 @@ const defaultCreds = {
   client_secret: '',
   monitor_cn_prefix: 'statusgate',
   is_enabled: true,
+  auto_sync_enabled: false,
+  auto_sync_interval_hours: 24,
+  auto_sync_import_new: false,
+  auto_sync_deactivate_removed: false,
 }
 
 function actionTone(action: string): 'ok' | 'warn' | 'error' | 'muted' {
   if (action === 'error' || action.startsWith('error')) return 'error'
-  if (action === 'skipped_new' || action.includes('skipped')) return 'warn'
-  if (action === 'created' || action.includes('synced') || action.includes('refreshed') || action === 'linked') {
+  if (action === 'deleted') return 'warn'
+  if (
+    action === 'skipped_new' ||
+    action === 'skipped_inactive' ||
+    action.includes('skipped')
+  ) {
+    return 'warn'
+  }
+  if (
+    action === 'created' ||
+    action === 'deactivated' ||
+    action.includes('synced') ||
+    action.includes('refreshed') ||
+    action === 'linked'
+  ) {
     return 'ok'
   }
   return 'muted'
@@ -35,18 +53,26 @@ function actionTone(action: string): 'ok' | 'warn' | 'error' | 'muted' {
 export function DataGatePage() {
   const { account } = useAuth()
   const canEdit = canManageCatalog(account)
+  const admin = isAdmin(account)
 
   const [projects, setProjects] = useState<Project[]>([])
   const [projectId, setProjectId] = useState('')
   const [step, setStep] = useState<Step>('credentials')
   const [form, setForm] = useState(defaultCreds)
   const [secretSet, setSecretSet] = useState(false)
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
+  const [lastSyncStatus, setLastSyncStatus] = useState<string | null>(null)
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null)
+  const [lastSyncBatchId, setLastSyncBatchId] = useState<string | null>(null)
   const [preview, setPreview] = useState<DatagatePreview | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [syncNames, setSyncNames] = useState(true)
   const [refreshConfigs, setRefreshConfigs] = useState(true)
   const [importNew, setImportNew] = useState(false)
+  const [deactivateRemoved, setDeactivateRemoved] = useState(false)
+  const [deleteRemoved, setDeleteRemoved] = useState(false)
   const [result, setResult] = useState<DatagateImportResponse | null>(null)
+  const [batchLogs, setBatchLogs] = useState<EntityChangeLog[]>([])
   const [busy, setBusy] = useState<BusyAction>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -77,6 +103,8 @@ export function DataGatePage() {
     setMessage(null)
     setPreview(null)
     setResult(null)
+    setDeactivateRemoved(false)
+    setDeleteRemoved(false)
     setStep('credentials')
     void api
       .getDatagateIntegration(projectId)
@@ -94,6 +122,19 @@ export function DataGatePage() {
       })
   }, [projectId])
 
+  const loadBatchLogs = async (pid: string, batchId?: string | null) => {
+    try {
+      const res = await api.listChangeLogs({
+        project_id: pid,
+        batch_id: batchId ?? undefined,
+        limit: 20,
+      })
+      setBatchLogs(res.items)
+    } catch {
+      setBatchLogs([])
+    }
+  }
+
   const applyIntegration = (integration: DatagateIntegration) => {
     setForm({
       base_url: integration.base_url,
@@ -101,14 +142,25 @@ export function DataGatePage() {
       client_secret: '',
       monitor_cn_prefix: integration.monitor_cn_prefix,
       is_enabled: integration.is_enabled,
+      auto_sync_enabled: integration.auto_sync_enabled ?? false,
+      auto_sync_interval_hours: integration.auto_sync_interval_hours ?? 24,
+      auto_sync_import_new: integration.auto_sync_import_new ?? false,
+      auto_sync_deactivate_removed: integration.auto_sync_deactivate_removed ?? false,
     })
     setSecretSet(integration.client_secret_set)
+    setLastSyncAt(integration.last_synced_at ?? null)
+    setLastSyncStatus(integration.last_sync_status ?? null)
+    setLastSyncError(integration.last_sync_error ?? null)
+    setLastSyncBatchId(integration.last_sync_batch_id ?? null)
+    void loadBatchLogs(integration.project_id, integration.last_sync_batch_id)
   }
 
   const allPreviewServerIds = useMemo(() => {
     if (!preview) return [] as number[]
     return [...preview.matched.map((m) => m.server.id), ...preview.new_servers.map((s) => s.id)]
   }, [preview])
+
+  const removedLocal = preview?.removed_local ?? []
 
   const selectedMatched = useMemo(
     () => (preview ? preview.matched.filter((m) => selectedIds.has(m.server.id)).length : 0),
@@ -118,6 +170,8 @@ export function DataGatePage() {
     () => (preview ? preview.new_servers.filter((s) => selectedIds.has(s.id)).length : 0),
     [preview, selectedIds],
   )
+
+  const canRunImport = selectedIds.size > 0 || deactivateRemoved || deleteRemoved
 
   const captureError = (err: unknown, fallback: string) => {
     if (err instanceof ApiError) {
@@ -143,9 +197,14 @@ export function DataGatePage() {
         client_secret: form.client_secret || null,
         monitor_cn_prefix: form.monitor_cn_prefix,
         is_enabled: form.is_enabled,
+        auto_sync_enabled: form.auto_sync_enabled,
+        auto_sync_interval_hours: form.auto_sync_interval_hours,
+        auto_sync_import_new: form.auto_sync_import_new,
+        auto_sync_deactivate_removed: form.auto_sync_deactivate_removed,
       })
       applyIntegration(saved)
       setMessage('Credentials saved. You can test the connection or open Preview.')
+      void loadBatchLogs(projectId, saved.last_sync_batch_id)
     } catch (err) {
       captureError(err, 'Save failed')
     } finally {
@@ -181,8 +240,10 @@ export function DataGatePage() {
       setSelectedIds(new Set([...res.matched.map((m) => m.server.id), ...res.new_servers.map((s) => s.id)]))
       setSyncNames(Boolean(res.matched.some((m) => m.name_differs)))
       setStep('preview')
+      const removedCount = res.removed_local?.length ?? 0
       setMessage(
         `Preview ready: ${res.matched.length} matched, ${res.new_servers.length} new` +
+          (removedCount ? `, ${removedCount} removed from DataGate` : '') +
           (res.unmatched_local.length ? `, ${res.unmatched_local.length} unmatched local` : '') +
           '.',
       )
@@ -213,11 +274,18 @@ export function DataGatePage() {
         sync_names: syncNames,
         refresh_configs: refreshConfigs,
         import_new: importNew,
+        deactivate_removed: deactivateRemoved,
+        delete_removed: deleteRemoved,
         server_ids: [...selectedIds],
       })
       setResult(res)
       setStep('result')
-      const summary = `Import finished: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped, ${res.errors} errors.`
+      if (res.batch_id) void loadBatchLogs(projectId, res.batch_id)
+      const summary =
+        `Import finished: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped` +
+        `, ${res.deactivated ?? 0} deactivated, ${res.deleted ?? 0} deleted, ${res.errors} errors` +
+        (res.batch_id ? ` (batch ${res.batch_id})` : '') +
+        '.'
       if (res.errors > 0) {
         setError(summary)
         setMessage(null)
@@ -341,6 +409,64 @@ export function DataGatePage() {
               />
               Enabled
             </label>
+            <h3>Auto-sync (worker)</h3>
+            <p className="muted">
+              Safe defaults: update matched + refresh configs. Never auto-deletes. Optional: import new /
+              deactivate removed.
+            </p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={form.auto_sync_enabled}
+                onChange={(e) => setForm({ ...form, auto_sync_enabled: e.target.checked })}
+                disabled={!canEdit || busy !== null}
+              />
+              Enable automatic sync
+            </label>
+            <label>
+              Interval (hours)
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={form.auto_sync_interval_hours}
+                onChange={(e) =>
+                  setForm({ ...form, auto_sync_interval_hours: Number(e.target.value) || 24 })
+                }
+                disabled={!canEdit || busy !== null || !form.auto_sync_enabled}
+              />
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={form.auto_sync_import_new}
+                onChange={(e) => setForm({ ...form, auto_sync_import_new: e.target.checked })}
+                disabled={!canEdit || busy !== null || !form.auto_sync_enabled}
+              />
+              Auto-import new servers
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={form.auto_sync_deactivate_removed}
+                onChange={(e) => setForm({ ...form, auto_sync_deactivate_removed: e.target.checked })}
+                disabled={!canEdit || busy !== null || !form.auto_sync_enabled}
+              />
+              Auto-deactivate removed DataGate servers
+            </label>
+            {secretSet && (
+              <p className="muted">
+                Last sync: {lastSyncAt ? new Date(lastSyncAt).toLocaleString() : 'never'}
+                {lastSyncStatus ? ` · ${lastSyncStatus}` : ''}
+                {lastSyncError ? ` · ${lastSyncError}` : ''}
+                {lastSyncBatchId ? (
+                  <>
+                    {' '}
+                    · batch <code>{lastSyncBatchId}</code>
+                  </>
+                ) : null}
+              </p>
+            )}
             <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
               {canEdit && (
                 <button type="submit" className="btn btn-primary" disabled={busy !== null || !projectId}>
@@ -376,6 +502,7 @@ export function DataGatePage() {
           {preview.sync_names_question && <p>{preview.sync_names_question}</p>}
           <p className="muted">
             Selected: {selectedIds.size} ({selectedMatched} matched, {selectedNew} new)
+            {removedLocal.length > 0 ? ` · removed from DataGate: ${removedLocal.length}` : ''}
           </p>
 
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
@@ -507,9 +634,33 @@ export function DataGatePage() {
             </>
           )}
 
+          {removedLocal.length > 0 && (
+            <>
+              <h3>Removed from DataGate — linked locally ({removedLocal.length})</h3>
+              <p className="muted">
+                These services still have a DataGate link, but the server is no longer in the enabled DG list.
+                Enable deactivate (keeps history) or delete (admin only, irreversible) below.
+                {(deactivateRemoved || deleteRemoved) && (
+                  <> Will {deleteRemoved ? 'delete' : 'deactivate'} on import.</>
+                )}
+              </p>
+              <ul className="muted">
+                {removedLocal.map((c) => (
+                  <li key={c.id}>
+                    {c.name} <code>{c.slug}</code> ({c.check_type}
+                    {c.datagate_server_id != null ? `, linked #${c.datagate_server_id}` : ''})
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
           {preview.unmatched_local.length > 0 && (
             <>
               <h3>Unmatched local VPN services ({preview.unmatched_local.length})</h3>
+              <p className="muted">
+                Never linked or not selected in this batch — cleanup options do not apply here.
+              </p>
               <ul className="muted">
                 {preview.unmatched_local.map((c) => (
                   <li key={c.id}>
@@ -549,16 +700,46 @@ export function DataGatePage() {
               />
               Импортировать новые серверы (создаёт сервисы без истории — только если их ещё нет)
             </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={deactivateRemoved}
+                onChange={(e) => {
+                  const on = e.target.checked
+                  setDeactivateRemoved(on)
+                  if (on) setDeleteRemoved(false)
+                }}
+                disabled={busy !== null || removedLocal.length === 0}
+              />
+              Деактивировать сервисы, удалённые из DataGate (история сохранится)
+            </label>
+            {admin && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={deleteRemoved}
+                  onChange={(e) => {
+                    const on = e.target.checked
+                    setDeleteRemoved(on)
+                    if (on) setDeactivateRemoved(false)
+                  }}
+                  disabled={busy !== null || removedLocal.length === 0}
+                />
+                Удалить сервисы, удалённые из DataGate (без восстановления истории)
+              </label>
+            )}
             {canEdit && (
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void onImport()}
-                disabled={busy !== null || selectedIds.size === 0}
+                disabled={busy !== null || !canRunImport}
               >
                 {busy === 'import'
                   ? 'Importing…'
-                  : `Import selected (${selectedIds.size})`}
+                  : selectedIds.size > 0
+                    ? `Import selected (${selectedIds.size})`
+                    : 'Apply cleanup'}
               </button>
             )}
           </div>
@@ -571,6 +752,8 @@ export function DataGatePage() {
           <div className="datagate-result-summary">
             <span className="datagate-pill is-ok">created {result.created}</span>
             <span className="datagate-pill is-ok">updated {result.updated}</span>
+            <span className="datagate-pill is-ok">deactivated {result.deactivated ?? 0}</span>
+            <span className="datagate-pill is-warn">deleted {result.deleted ?? 0}</span>
             <span className="datagate-pill is-warn">skipped {result.skipped}</span>
             <span className={`datagate-pill ${result.errors ? 'is-error' : 'is-muted'}`}>
               errors {result.errors}
@@ -588,7 +771,10 @@ export function DataGatePage() {
               {result.items.map((item) => {
                 const tone = actionTone(item.action)
                 return (
-                  <tr key={`${item.server_id}-${item.action}-${item.component_id ?? ''}`} className={`datagate-row-${tone}`}>
+                  <tr
+                    key={`${item.server_id}-${item.action}-${item.component_id ?? ''}`}
+                    className={`datagate-row-${tone}`}
+                  >
                     <td>
                       {item.server_name} <span className="muted">#{item.server_id}</span>
                     </td>
@@ -614,6 +800,19 @@ export function DataGatePage() {
               Preview again
             </button>
           </div>
+          {batchLogs.length > 0 && (
+            <>
+              <h3 style={{ marginTop: '1.25rem' }}>Change log (batch)</h3>
+              <ul className="muted">
+                {batchLogs.map((log) => (
+                  <li key={log.id}>
+                    <code>{log.occurred_at}</code> · {log.entity_type}/{log.action}
+                    {log.summary ? ` — ${log.summary}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </section>
       )}
     </AdminLayout>

@@ -177,6 +177,14 @@ export type DatagateIntegration = {
   client_secret_set: boolean
   monitor_cn_prefix: string
   is_enabled: boolean
+  auto_sync_enabled?: boolean
+  auto_sync_interval_hours?: number
+  auto_sync_import_new?: boolean
+  auto_sync_deactivate_removed?: boolean
+  last_synced_at?: string | null
+  last_sync_status?: string | null
+  last_sync_error?: string | null
+  last_sync_batch_id?: string | null
   created_at: string
   updated_at: string
 }
@@ -219,6 +227,7 @@ export type DatagatePreview = {
   matched: DatagateMatchedPair[]
   new_servers: DatagateServerSummary[]
   unmatched_local: DatagateLocalComponent[]
+  removed_local?: DatagateLocalComponent[]
   sync_names_question?: string | null
 }
 
@@ -234,6 +243,34 @@ export type DatagateImportResponse = {
   updated: number
   skipped: number
   errors: number
+  deactivated?: number
+  deleted?: number
+  batch_id?: string | null
+}
+
+export type EntityChangeLog = {
+  id: string
+  occurred_at: string
+  actor_account_id?: string | null
+  source: string
+  batch_id?: string | null
+  entity_type: string
+  entity_id: string
+  project_id?: string | null
+  action: string
+  before?: Record<string, unknown> | null
+  after?: Record<string, unknown> | null
+  diff?: Record<string, unknown> | null
+  trace_id?: string | null
+  request_id?: string | null
+  summary?: string | null
+}
+
+export type PaginatedEntityChangeLog = {
+  items: EntityChangeLog[]
+  total: number
+  offset: number
+  limit: number
 }
 
 export { DEFAULT_SPEED_TEST_URL_TEMPLATE }
@@ -414,6 +451,10 @@ export const api = {
       client_secret?: string | null
       monitor_cn_prefix: string
       is_enabled: boolean
+      auto_sync_enabled?: boolean
+      auto_sync_interval_hours?: number
+      auto_sync_import_new?: boolean
+      auto_sync_deactivate_removed?: boolean
     },
   ): Promise<DatagateIntegration> =>
     customFetch<DatagateIntegration>(`/api/admin/projects/${encodeURIComponent(projectId)}/datagate`, {
@@ -436,6 +477,8 @@ export const api = {
       sync_names: boolean
       refresh_configs: boolean
       import_new: boolean
+      deactivate_removed?: boolean
+      delete_removed?: boolean
       server_ids?: number[] | null
     },
   ): Promise<DatagateImportResponse> =>
@@ -443,6 +486,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  listChangeLogs: (params?: {
+    project_id?: string
+    batch_id?: string
+    entity_type?: string
+    offset?: number
+    limit?: number
+  }): Promise<PaginatedEntityChangeLog> => {
+    const q = new URLSearchParams()
+    if (params?.project_id) q.set('project_id', params.project_id)
+    if (params?.batch_id) q.set('batch_id', params.batch_id)
+    if (params?.entity_type) q.set('entity_type', params.entity_type)
+    if (params?.offset != null) q.set('offset', String(params.offset))
+    if (params?.limit != null) q.set('limit', String(params.limit))
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    return customFetch<PaginatedEntityChangeLog>(`/api/admin/change-logs${suffix}`, { method: 'GET' })
+  },
 
   listPublicProjects: (): Promise<PublicProjectSummary[]> => listPublicProjectsApiStatusProjectsGet(),
 
