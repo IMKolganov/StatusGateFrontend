@@ -11,7 +11,9 @@ export function BrandLogo({ to = '/', className = '' }: BrandLogoProps) {
   const { theme } = useTheme()
   const logoUrl = resolveBrandLogoUrl(theme)
   const showLogo = hasBrandLogo() && Boolean(logoUrl)
-  const showLabel = Boolean(brandConfig.headerLabel)
+  // When a logo image is set it usually already includes the wordmark — do not
+  // also render header text (narrow sidebars turn "DataGate" into "D...").
+  const showLabel = !showLogo && Boolean(brandConfig.headerLabel)
 
   return (
     <Link to={to} className={`brand-logo ${className}`.trim()}>
