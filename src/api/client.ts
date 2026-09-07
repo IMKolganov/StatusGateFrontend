@@ -487,6 +487,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  runDatagateSync: (projectId: string): Promise<DatagateImportResponse> =>
+    customFetch(`/api/admin/projects/${encodeURIComponent(projectId)}/datagate/sync`, {
+      method: 'POST',
+    }),
+
   listChangeLogs: (params?: {
     project_id?: string
     batch_id?: string

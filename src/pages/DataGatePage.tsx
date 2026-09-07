@@ -14,7 +14,7 @@ import { AdminLayout } from '../components/AdminLayout'
 import './admin.css'
 
 type Step = 'credentials' | 'preview' | 'result'
-type BusyAction = 'save' | 'test' | 'preview' | 'import' | null
+type BusyAction = 'save' | 'test' | 'preview' | 'import' | 'sync' | null
 
 const defaultCreds = {
   base_url: 'https://api.datagateapp.com',
@@ -87,7 +87,9 @@ export function DataGatePage() {
           ? 'Loading servers and matching local services…'
           : busy === 'import'
             ? 'Importing selected servers (issuing CN / downloading configs)…'
-            : null
+            : busy === 'sync'
+              ? 'Running scheduled sync (refresh configs / optional import & deactivate)…'
+              : null
 
   useEffect(() => {
     void api.listProjects().then((r) => {
@@ -223,6 +225,37 @@ export function DataGatePage() {
       setMessage(res.ok ? res.message : `Test failed: ${res.message}`)
     } catch (err) {
       captureError(err, 'Connection test failed')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const onSyncNow = async () => {
+    if (!projectId || !canEdit) return
+    setBusy('sync')
+    setError(null)
+    setErrorDetail(null)
+    setMessage(null)
+    try {
+      const res = await api.runDatagateSync(projectId)
+      setResult(res)
+      setStep('result')
+      if (res.batch_id) void loadBatchLogs(projectId, res.batch_id)
+      const integration = await api.getDatagateIntegration(projectId)
+      if (integration) applyIntegration(integration)
+      const summary =
+        `Sync finished: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped` +
+        `, ${res.deactivated ?? 0} deactivated, ${res.errors} errors` +
+        (res.batch_id ? ` (batch ${res.batch_id})` : '') +
+        '.'
+      if (res.errors > 0) {
+        setError(summary)
+        setMessage(null)
+      } else {
+        setMessage(summary)
+      }
+    } catch (err) {
+      captureError(err, 'Sync failed')
     } finally {
       setBusy(null)
     }
@@ -412,7 +445,8 @@ export function DataGatePage() {
             <h3>Auto-sync (worker)</h3>
             <p className="muted">
               Safe defaults: update matched + refresh configs. Never auto-deletes. Optional: import new /
-              deactivate removed.
+              deactivate removed. <strong>Run sync now</strong> uses the last saved flags (Save first if you
+              changed them).
             </p>
             <label className="checkbox-row">
               <input
@@ -481,6 +515,17 @@ export function DataGatePage() {
                   disabled={busy !== null || !projectId || !secretSet}
                 >
                   {busy === 'test' ? 'Testing…' : 'Test connection'}
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void onSyncNow()}
+                  disabled={busy !== null || !projectId || !secretSet}
+                  title="Runs the same sync as the worker (saved auto-sync flags)"
+                >
+                  {busy === 'sync' ? 'Syncing…' : 'Run sync now'}
                 </button>
               )}
               <button
