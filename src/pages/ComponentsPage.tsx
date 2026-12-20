@@ -47,6 +47,7 @@ const emptyForm = {
   check_method: 'GET',
   check_type: 'http_status',
   vpn_config_text: '',
+  vpn_wss_url: '',
   speed_test_mib: '',
   speed_test_url_template: '',
   speed_test_interval_seconds: '' as number | '',
@@ -269,7 +270,12 @@ export function ComponentsPage() {
       check_url: form.check_url || (isVpnKind ? DEFAULT_PROBE_URL : ''),
       check_method: form.check_method,
       check_type: form.check_type,
-      check_config: isVpnKind ? { config_text: form.vpn_config_text.trim() } : null,
+      check_config: isVpnKind
+        ? {
+            config_text: form.vpn_config_text.trim(),
+            ...(isOpenVpn && form.vpn_wss_url.trim() ? { wss_url: form.vpn_wss_url.trim() } : {}),
+          }
+        : null,
       speed_test_bytes: isVpnKind ? speedTestBytesFromMibInput(form.speed_test_mib) : null,
       speed_test_url_template:
         isVpnKind && form.speed_test_enabled ? form.speed_test_url_template.trim() || null : null,
@@ -461,6 +467,19 @@ export function ComponentsPage() {
                     ? 'StatusGate connects using this config, collects network parameters, then probes the URL below through the tunnel/proxy.'
                     : 'Paste a vless:// share link (like .ovpn for OpenVPN) or full Xray JSON. StatusGate starts a local proxy and probes the URL below through it.'}
                 </span>
+              </label>
+            )}
+
+            {isOpenVpn && (
+              <label className="full-width">
+                OpenVPN WSS proxy URL
+                <input
+                  type="url"
+                  value={form.vpn_wss_url}
+                  onChange={(e) => setForm({ ...form, vpn_wss_url: e.target.value })}
+                  placeholder="wss://vpn.example.com/api/proxy"
+                  maxLength={2048}
+                />
               </label>
             )}
 
@@ -700,6 +719,7 @@ export function ComponentsPage() {
                             check_method: item.check_method,
                             check_type: item.check_type,
                             vpn_config_text: item.check_config?.config_text || '',
+                            vpn_wss_url: item.check_config?.wss_url ?? '',
                             speed_test_mib: speedTestMibStringFromBytes(item.speed_test_bytes),
                             speed_test_url_template: item.speed_test_url_template ?? '',
                             speed_test_interval_seconds: item.speed_test_interval_seconds ?? '',
