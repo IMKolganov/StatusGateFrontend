@@ -22,6 +22,23 @@ export class ApiError extends Error {
   }
 }
 
+function statusMessage(status: number): string {
+  switch (status) {
+    case 502:
+      return 'Bad gateway (502): the server is unreachable or restarting.'
+    case 503:
+      return 'Service unavailable (503): try again shortly.'
+    case 504:
+      return 'Gateway timeout (504): the operation took too long. It may still be running on the server.'
+    case 413:
+      return 'Request too large (413).'
+    case 429:
+      return 'Too many requests (429): wait a moment and retry.'
+    default:
+      return status >= 500 ? `Server error (${status}).` : `Request failed (${status}).`
+  }
+}
+
 function parseEnvelope<T>(json: unknown, status: number): T {
   if (json && typeof json === 'object' && 'success' in json && 'data' in json) {
     const envelope = json as ApiEnvelope<T> & { data?: { detail?: string; trace_id?: string } }
@@ -57,11 +74,17 @@ export const customFetch = async <T>(url: string, options: RequestInit = {}): Pr
     headers.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(`${API_BASE}${url}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${url}`, {
+      ...options,
+      headers,
+      credentials: 'include',
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError('Network error: the server did not respond or the connection was lost.', 0)
+  }
 
   if (response.status === 401 && shouldRetryWithRefresh(url)) {
     const refreshed = await tryRefreshSession()
@@ -71,7 +94,7 @@ export const customFetch = async <T>(url: string, options: RequestInit = {}): Pr
   }
 
   if (!response.ok) {
-    let detail = 'Request failed'
+    let detail = statusMessage(response.status)
     let traceId: string | undefined
     try {
       const body: unknown = await response.json()
