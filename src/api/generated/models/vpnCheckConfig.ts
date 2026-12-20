@@ -11,4 +11,6 @@ export interface VpnCheckConfig {
      * @maxLength 200000
      */
   config_text: string;
+  /** @maxLength 2048 */
+  wss_url?: string | null;
 }
