@@ -88,6 +88,7 @@ export function ComponentsPage() {
   const [lastManualResult, setLastManualResult] = useState<CheckResult | null>(null)
   const [monitoringSettings, setMonitoringSettings] = useState<MonitoringSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [showInactive, setShowInactive] = useState(false)
 
   const load = () => {
     if (!projectId) {
@@ -138,25 +139,31 @@ export function ComponentsPage() {
     [groups],
   )
 
+  const inactiveCount = useMemo(() => items.filter((item) => !item.is_active).length, [items])
+  const visibleItems = useMemo(
+    () => (showInactive ? items : items.filter((item) => item.is_active)),
+    [items, showInactive],
+  )
+
   const groupedItems = useMemo(() => {
     const activeGroups = [...groups].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
     const sections: { key: string; title: string; items: MonitoredComponent[] }[] = []
     for (const group of activeGroups) {
-      const groupItems = items
+      const groupItems = visibleItems
         .filter((item) => item.group_id === group.id)
         .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name))
       if (groupItems.length > 0) {
         sections.push({ key: group.id, title: group.name, items: groupItems })
       }
     }
-    const ungrouped = items
+    const ungrouped = visibleItems
       .filter((item) => !item.group_id || !groupNameById.has(item.group_id))
       .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name))
     if (ungrouped.length > 0 || sections.length === 0) {
       sections.push({ key: 'ungrouped', title: 'Ungrouped', items: ungrouped })
     }
     return sections
-  }, [groups, groupNameById, items])
+  }, [groups, groupNameById, visibleItems])
 
   const selectedKindSlug = kindById.get(form.component_kind_id)?.slug
   const isVpnKind = selectedKindSlug ? VPN_KIND_SLUGS.has(selectedKindSlug) : false
@@ -629,6 +636,16 @@ export function ComponentsPage() {
 
       <section className="panel">
         <h2>{projectId ? `Services in ${projectNameById.get(projectId) ?? 'project'}` : 'All services'}</h2>
+        {inactiveCount > 0 && (
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={showInactive}
+              onChange={(e) => setShowInactive(e.target.checked)}
+            />
+            Show inactive ({inactiveCount}) — history is kept
+          </label>
+        )}
         {groupedItems.map((section) => (
           <div key={section.key} className="service-group-section">
             {projectId && (

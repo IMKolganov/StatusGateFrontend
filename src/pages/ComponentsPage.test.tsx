@@ -179,6 +179,28 @@ describe('ComponentsPage', () => {
     )
   })
 
+  it('hides inactive services by default and shows them on demand', async () => {
+    const active = (await listMonitoredComponents()).items[0]
+    listMonitoredComponents.mockResolvedValue({
+      items: [
+        active,
+        { ...active, id: 'c2', name: 'Old Server', slug: 'old-server', is_active: false },
+      ],
+      total: 2,
+    })
+    render(
+      <MemoryRouter>
+        <ComponentsPage />
+      </MemoryRouter>,
+    )
+    await flush()
+    expect(await screen.findByText('Website')).toBeInTheDocument()
+    expect(screen.queryByText('Old Server')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText(/Show inactive \(1\)/))
+    expect(screen.getByText('Old Server')).toBeInTheDocument()
+  })
+
   it('omits ip_family when creating a VPN service', async () => {
     render(
       <MemoryRouter>
