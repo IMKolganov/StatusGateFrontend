@@ -179,6 +179,23 @@ describe('ComponentsPage', () => {
     )
   })
 
+  it('shows the DataGate config refresh warning on a service', async () => {
+    const current = await listMonitoredComponents()
+    listMonitoredComponents.mockResolvedValue({
+      ...current,
+      items: [
+        { ...current.items[0], datagate_config_warning: 'VPN profile was not refreshed from DataGate; it may be outdated' },
+      ],
+    })
+    render(
+      <MemoryRouter>
+        <ComponentsPage />
+      </MemoryRouter>,
+    )
+    await flush()
+    expect(await screen.findByText(/VPN profile was not refreshed from DataGate/)).toBeInTheDocument()
+  })
+
   it('hides inactive services by default and shows them on demand', async () => {
     const active = (await listMonitoredComponents()).items[0]
     listMonitoredComponents.mockResolvedValue({

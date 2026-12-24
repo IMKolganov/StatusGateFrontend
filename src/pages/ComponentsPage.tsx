@@ -682,6 +682,11 @@ export function ComponentsPage() {
                         {item.latest_outcome ?? 'unknown'}
                       </span>
                       {item.latest_latency_ms != null && <span className="muted"> {item.latest_latency_ms}ms</span>}
+                      {item.datagate_config_warning && (
+                        <div className="alert warning" role="status">
+                          {item.datagate_config_warning}
+                        </div>
+                      )}
                       <CheckDiagnostics
                         outcome={item.latest_outcome}
                         errorMessage={item.latest_error_message}
