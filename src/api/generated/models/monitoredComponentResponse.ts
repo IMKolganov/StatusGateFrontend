@@ -32,6 +32,8 @@ export interface MonitoredComponentResponse {
   group_id?: string | null;
   group_name?: string | null;
   sort_order?: number;
+  /** Set when a DataGate sync kept a possibly outdated VPN profile. */
+  datagate_config_warning?: string | null;
   last_checked_at: string | null;
   is_active: boolean;
   latest_outcome?: string | null;
