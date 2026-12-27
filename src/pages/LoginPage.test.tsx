@@ -106,12 +106,25 @@ describe('LoginPage', () => {
     fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'secret12' } })
     fireEvent.click(screen.getByRole('button', { name: /Sign in/i }))
     await flush()
-    expect(await screen.findByLabelText(/2FA code/i)).toBeInTheDocument()
+    expect(await screen.findByLabelText(/Authentication code/i)).toBeInTheDocument()
     verifyMfa.mockResolvedValue(undefined)
-    fireEvent.change(screen.getByLabelText(/2FA code/i), { target: { value: '123456' } })
-    fireEvent.click(screen.getByRole('button', { name: /Verify 2FA/i }))
+    const code = screen.getByLabelText(/Authentication code/i)
+    const verify = screen.getByRole('button', { name: /Verify and sign in/i })
+    expect(code).toHaveFocus()
+    expect(verify).toBeDisabled()
+    expect(screen.getByText('a@b.c')).toBeInTheDocument()
+    fireEvent.change(code, { target: { value: '123 456' } })
+    fireEvent.click(verify)
     await flush()
     expect(verifyMfa).toHaveBeenCalledWith('mfa-token-1', '123456')
+  })
+
+  it('returns from the 2FA step to the sign-in form', async () => {
+    renderLogin('/login?mfa_token=oauth-token')
+    await flush()
+    fireEvent.click(screen.getByRole('button', { name: /Back to sign in/i }))
+    expect(screen.getByLabelText(/^Email$/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Authentication code/i)).not.toBeInTheDocument()
   })
 
   it('switches to registration mode', async () => {
