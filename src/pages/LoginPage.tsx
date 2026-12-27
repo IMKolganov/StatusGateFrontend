@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
 import { useAuth } from '../auth/useAuth'
@@ -18,12 +18,14 @@ export function LoginPage() {
   const { login, verifyMfa, account, completeLogin } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mfaToken, setMfaToken] = useState<string | null>(searchParams.get('mfa_token'))
   const [mfaCode, setMfaCode] = useState('')
+  const [verifying, setVerifying] = useState(false)
+  const codeInputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
   const [duplicateEmail, setDuplicateEmail] = useState(false)
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -57,6 +59,7 @@ export function LoginPage() {
     setError(null)
     try {
       if (mfaToken) {
+        setVerifying(true)
         await verifyMfa(mfaToken, mfaCode)
         redirectTo((location.state as { from?: { pathname?: string } } | null)?.from?.pathname)
         return
@@ -69,6 +72,22 @@ export function LoginPage() {
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Login failed')
+      if (mfaToken) {
+        setMfaCode('')
+        codeInputRef.current?.focus()
+      }
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  const backToSignIn = () => {
+    setMfaToken(null)
+    setMfaCode('')
+    setPassword('')
+    setError(null)
+    if (searchParams.has('mfa_token')) {
+      setSearchParams({}, { replace: true })
     }
   }
 
@@ -94,58 +113,93 @@ export function LoginPage() {
       <div className="auth-toolbar">
         <ThemeToggle />
       </div>
-      <div className="auth-card">
-        <BrandLogo className="auth-card-brand" />
-        <p className="muted page-lead">{brandConfig.tagline}</p>
-        {error && <div className="alert error">{error}</div>}
-        {duplicateEmail && (
-          <p className="auth-inline-hint">
-            <Link to="/login" className="text-link" onClick={() => setMode('login')}>
-              Sign in with this email
-            </Link>
-          </p>
-        )}
-        <form className="stack-form" onSubmit={mfaToken ? handleSubmit : mode === 'login' ? handleSubmit : handleRegister}>
-          {!mfaToken && (
-            <>
-              <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
-              <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
-            </>
+      <div className="auth-column">
+        <div className="auth-card">
+          <BrandLogo className="auth-card-brand" />
+          {mfaToken ? (
+            <div className="mfa-intro">
+              <h1>Two-factor authentication</h1>
+              <p className="muted">
+                {email && <>Signing in as <strong>{email}</strong>. </>}
+                Enter the 6-digit code from your authenticator app to finish signing in.
+              </p>
+            </div>
+          ) : (
+            <p className="muted page-lead">{brandConfig.tagline}</p>
           )}
-          {mfaToken && (
-            <label>2FA code<input value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} pattern="[0-9]{6}" maxLength={6} required autoComplete="one-time-code" /></label>
+          {error && <div className="alert error">{error}</div>}
+          {duplicateEmail && (
+            <p className="auth-inline-hint">
+              <Link to="/login" className="text-link" onClick={() => setMode('login')}>
+                Sign in with this email
+              </Link>
+            </p>
           )}
-          <button type="submit" className="btn btn-primary btn-block">
-            {mfaToken ? 'Verify 2FA' : mode === 'login' ? 'Sign in' : 'Create account'}
-          </button>
-        </form>
-        {!mfaToken && (
-          <>
-            {showGoogleLogin && (
+          <form className="stack-form" onSubmit={mfaToken ? handleSubmit : mode === 'login' ? handleSubmit : handleRegister}>
+            {!mfaToken && (
               <>
-                <div className="divider">or</div>
-                <div className="social-login">
-                  <div className="social-login-item">
-                    <GoogleLoginForm
-                      clientId={googleClientId}
-                      onSuccess={async () => {
-                        await completeLogin()
-                        redirectTo((location.state as { from?: { pathname?: string } } | null)?.from?.pathname)
-                      }}
-                      onMfaRequired={setMfaToken}
-                    />
-                  </div>
-                </div>
+                <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
+                <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
               </>
             )}
-            {allowRegistration && (
-              <button type="button" className="btn btn-ghost btn-block" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
-                {mode === 'login' ? 'Create an account' : 'Already have an account? Sign in'}
+            {mfaToken && (
+              <label>
+                Authentication code
+                <input
+                  ref={codeInputRef}
+                  className="mfa-code-input"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                />
+              </label>
+            )}
+            <button
+              type="submit"
+              className="btn btn-primary btn-block"
+              disabled={Boolean(mfaToken) && (verifying || mfaCode.length !== 6)}
+            >
+              {mfaToken ? (verifying ? 'Verifying…' : 'Verify and sign in') : mode === 'login' ? 'Sign in' : 'Create account'}
+            </button>
+            {mfaToken && (
+              <button type="button" className="btn btn-secondary btn-block" onClick={backToSignIn}>
+                Back to sign in
               </button>
             )}
-          </>
-        )}
-        <Link className="back-link" to="/">Back to status page</Link>
+          </form>
+          {!mfaToken && (
+            <>
+              {showGoogleLogin && (
+                <>
+                  <div className="divider">or</div>
+                  <div className="social-login">
+                    <div className="social-login-item">
+                      <GoogleLoginForm
+                        clientId={googleClientId}
+                        onSuccess={async () => {
+                          await completeLogin()
+                          redirectTo((location.state as { from?: { pathname?: string } } | null)?.from?.pathname)
+                        }}
+                        onMfaRequired={setMfaToken}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+              {allowRegistration && (
+                <button type="button" className="btn btn-ghost btn-block" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+                  {mode === 'login' ? 'Create an account' : 'Already have an account? Sign in'}
+                </button>
+              )}
+            </>
+          )}
+          <Link className="back-link" to="/">Back to status page</Link>
+        </div>
+        <p className="auth-version">v{__APP_VERSION__}</p>
       </div>
     </div>
   )

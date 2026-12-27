@@ -29,7 +29,8 @@ function resolveHeaderLabel(): string {
   return rawBrandName.trim()
 }
 
-const logoUrlFallback = readEnv(import.meta.env.VITE_BRAND_LOGO_URL)
+// Deploys without VITE_BRAND_* still get the bundled logo (public/logo.png).
+const logoUrlFallback = readEnv(import.meta.env.VITE_BRAND_LOGO_URL) || '/logo.png'
 const logoUrlLight = readEnv(import.meta.env.VITE_BRAND_LOGO_URL_LIGHT) || logoUrlFallback
 const logoUrlDark = readEnv(import.meta.env.VITE_BRAND_LOGO_URL_DARK) || logoUrlFallback
 
