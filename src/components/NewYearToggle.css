@@ -1,0 +1,82 @@
+.new-year-toggle[aria-pressed='true'] {
+  color: var(--sg-primary);
+  background: var(--sg-primary-soft);
+}
+
+.site-header:has(.new-year-toggle[aria-pressed='true'])::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 24px;
+  background: url('../assets/garland.svg') center top repeat-x;
+  pointer-events: none;
+}
+
+:is(.public-page, .account-layout):has(.new-year-toggle[aria-pressed='true']) {
+  position: relative;
+  isolation: isolate;
+  --winter-sky: #c4e6f9;
+  --winter-glow: #daf9f2;
+  background-image:
+    radial-gradient(ellipse at 90% 15%, var(--winter-glow), transparent 55%),
+    linear-gradient(var(--winter-sky), var(--sg-bg) 85%);
+
+  [data-theme='dark'] & {
+    --winter-sky: #142e51;
+    --winter-glow: #103840;
+  }
+
+  &::before, &::after {
+    content: '';
+    position: fixed;
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  &::before {
+    inset: -173px 0 0;
+    background:
+      radial-gradient(circle, #fff 1.6px, transparent 2px) 0 0 / 113px 173px,
+      radial-gradient(circle, #fffc 1px, transparent 1.6px) 0 0 / 73px 86.5px,
+      radial-gradient(circle, #fffa 2px, transparent 3px) 0 0 / 197px 173px;
+    opacity: .7;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &::before {
+      animation: winter-snow 14s linear infinite;
+    }
+  }
+
+  @media (max-width: 1099px) {
+    .public-main > .home-heading {
+      padding-right: 68px;
+      background: url('../assets/winter.svg') right center / 64px auto no-repeat;
+    }
+  }
+
+  /* Keep the illustration in the margins, away from service data. */
+  @media (min-width: 1100px) {
+    &::after {
+      position: absolute;
+      inset: auto 0 0;
+      height: 320px;
+      background:
+        url('../assets/winter.svg') left bottom no-repeat,
+        url('../assets/winter-cabin.svg') right bottom no-repeat;
+      background-size: min(300px, (100vw - var(--sg-content-max)) / 2) auto;
+    }
+
+    &.public-page::after {
+      bottom: 56px;
+    }
+
+    [data-theme='dark'] &::after {
+      filter: brightness(.76);
+    }
+  }
+}
+
+@keyframes winter-snow {
+  to { transform: translateY(173px); }
+}
