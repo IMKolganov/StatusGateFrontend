@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   ApiError,
@@ -11,10 +11,31 @@ import {
 import { canManageCatalog, isAdmin } from '../auth/roles'
 import { useAuth } from '../auth/useAuth'
 import { AdminLayout } from '../components/AdminLayout'
+import {
+  IMPORT_BATCH_ENTITY_TYPE,
+  RUN_POLL_MS,
+  RUN_POLL_TIMEOUT_MS,
+  importResultFromChangeLogs,
+  summarizeRun,
+} from '../utils/datagateRun'
 import './admin.css'
 
 type Step = 'credentials' | 'preview' | 'result'
-type BusyAction = 'save' | 'test' | 'preview' | 'import' | 'sync' | null
+type BusyAction = 'save' | 'test' | 'preview' | 'import' | 'sync' | 'resume' | null
+
+type RunKind = 'import' | 'sync' | 'resume'
+
+/** Matches the server: a run that stopped reporting is stale after this long. */
+const RUN_STALE_MS = 15 * 60 * 1000
+const MAX_POLL_FAILURES = 3
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+const isRunInFlight = (integration: DatagateIntegration): boolean => {
+  if (integration.last_sync_status !== 'running') return false
+  const started = integration.last_sync_started_at ? Date.parse(integration.last_sync_started_at) : NaN
+  return Number.isFinite(started) && Date.now() - started < RUN_STALE_MS
+}
 
 const defaultCreds = {
   base_url: 'https://api.datagateapp.com',
@@ -77,6 +98,15 @@ export function DataGatePage() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [errorDetail, setErrorDetail] = useState<string | null>(null)
+  // Bumped to cancel an in-flight status poll (project switch, new run, unmount).
+  const runToken = useRef(0)
+
+  useEffect(
+    () => () => {
+      runToken.current += 1
+    },
+    [],
+  )
 
   const busyLabel =
     busy === 'save'
@@ -86,10 +116,12 @@ export function DataGatePage() {
         : busy === 'preview'
           ? 'Loading servers and matching local services…'
           : busy === 'import'
-            ? 'Importing selected servers (issuing CN / downloading configs)…'
+            ? 'Importing selected servers on the server (issuing CN / downloading configs). You can leave this page: the run continues.'
             : busy === 'sync'
-              ? 'Running scheduled sync (refresh configs / optional import & deactivate)…'
-              : null
+              ? 'Running scheduled sync on the server (refresh configs / optional import & deactivate). You can leave this page: the run continues.'
+              : busy === 'resume'
+                ? 'A DataGate import/sync is running on the server…'
+                : null
 
   useEffect(() => {
     void api.listProjects().then((r) => {
@@ -100,6 +132,8 @@ export function DataGatePage() {
 
   useEffect(() => {
     if (!projectId) return
+    runToken.current += 1
+    setBusy(null)
     setError(null)
     setErrorDetail(null)
     setMessage(null)
@@ -117,6 +151,9 @@ export function DataGatePage() {
           return
         }
         applyIntegration(integration)
+        if (isRunInFlight(integration) && integration.last_sync_batch_id) {
+          void followRun(projectId, integration.last_sync_batch_id, 'resume')
+        }
       })
       .catch((err) => {
         setError(err instanceof ApiError ? err.message : 'Failed to load integration')
@@ -174,6 +211,90 @@ export function DataGatePage() {
   )
 
   const canRunImport = selectedIds.size > 0 || deactivateRemoved || deleteRemoved
+
+  const finishRun = async (
+    pid: string,
+    batchId: string,
+    integration: DatagateIntegration,
+    kind: RunKind,
+  ) => {
+    applyIntegration(integration)
+    const outcome: DatagateImportResponse | null = await api
+      .listChangeLogs({
+        project_id: pid,
+        batch_id: batchId,
+        entity_type: IMPORT_BATCH_ENTITY_TYPE,
+        limit: 1,
+      })
+      .then((logs) => importResultFromChangeLogs(logs.items, batchId))
+      .catch(() => null)
+    if (outcome) {
+      setResult(outcome)
+      setStep('result')
+    }
+    const label = kind === 'import' ? 'Import' : 'Sync'
+    if (integration.last_sync_status === 'error') {
+      setError(integration.last_sync_error ?? `${label} failed`)
+      setMessage(null)
+      return
+    }
+    if (!outcome) {
+      setMessage(`${label} finished (${integration.last_sync_status ?? 'ok'}). Details are in the change log below.`)
+      return
+    }
+    const summary = summarizeRun(kind === 'import' ? 'import' : 'sync', outcome)
+    if (outcome.errors > 0) {
+      setError(summary)
+      setMessage(null)
+    } else {
+      setMessage(summary)
+    }
+  }
+
+  /** Poll the integration until the background run for `batchId` is no longer `running`. */
+  const followRun = async (pid: string, batchId: string, kind: RunKind) => {
+    runToken.current += 1
+    const token = runToken.current
+    const deadline = Date.now() + RUN_POLL_TIMEOUT_MS
+    let failures = 0
+    setBusy(kind)
+    try {
+      for (;;) {
+        await sleep(RUN_POLL_MS)
+        if (token !== runToken.current) return
+        let integration: DatagateIntegration | null
+        try {
+          integration = await api.getDatagateIntegration(pid)
+          failures = 0
+        } catch (err) {
+          failures += 1
+          if (failures >= MAX_POLL_FAILURES) throw err
+          continue
+        }
+        if (token !== runToken.current) return
+        if (!integration) throw new Error('DataGate integration was removed')
+        if (integration.last_sync_batch_id !== batchId) {
+          // Another run took over this integration; show whatever it reports now.
+          applyIntegration(integration)
+          setMessage('Another DataGate run started; see the change log below.')
+          return
+        }
+        if (integration.last_sync_status !== 'running') {
+          await finishRun(pid, batchId, integration, kind)
+          return
+        }
+        setLastSyncStatus('running')
+        if (Date.now() > deadline) {
+          setError('Still running after 20 minutes. Reload this page later to see the outcome.')
+          return
+        }
+      }
+    } catch (err) {
+      if (token === runToken.current) captureError(err, 'Could not read the import/sync status')
+    } finally {
+      if (token === runToken.current) setBusy(null)
+    }
+  }
 
   const captureError = (err: unknown, fallback: string) => {
     if (err instanceof ApiError) {
@@ -237,26 +358,12 @@ export function DataGatePage() {
     setErrorDetail(null)
     setMessage(null)
     try {
-      const res = await api.runDatagateSync(projectId)
-      setResult(res)
-      setStep('result')
-      if (res.batch_id) void loadBatchLogs(projectId, res.batch_id)
-      const integration = await api.getDatagateIntegration(projectId)
-      if (integration) applyIntegration(integration)
-      const summary =
-        `Sync finished: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped` +
-        `, ${res.deactivated ?? 0} deactivated, ${res.errors} errors` +
-        (res.batch_id ? ` (batch ${res.batch_id})` : '') +
-        '.'
-      if (res.errors > 0) {
-        setError(summary)
-        setMessage(null)
-      } else {
-        setMessage(summary)
-      }
+      const job = await api.startDatagateSync(projectId)
+      setLastSyncStatus('running')
+      setLastSyncBatchId(job.batch_id)
+      await followRun(projectId, job.batch_id, 'sync')
     } catch (err) {
       captureError(err, 'Sync failed')
-    } finally {
       setBusy(null)
     }
   }
@@ -303,7 +410,7 @@ export function DataGatePage() {
     setErrorDetail(null)
     setMessage(null)
     try {
-      const res = await api.importDatagateServers(projectId, {
+      const job = await api.startDatagateImport(projectId, {
         sync_names: syncNames,
         refresh_configs: refreshConfigs,
         import_new: importNew,
@@ -311,25 +418,12 @@ export function DataGatePage() {
         delete_removed: deleteRemoved,
         server_ids: [...selectedIds],
       })
-      setResult(res)
-      setStep('result')
-      if (res.batch_id) void loadBatchLogs(projectId, res.batch_id)
-      const summary =
-        `Import finished: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped` +
-        `, ${res.deactivated ?? 0} deactivated, ${res.deleted ?? 0} deleted, ${res.errors} errors` +
-        (res.batch_id ? ` (batch ${res.batch_id})` : '') +
-        '.'
-      if (res.errors > 0) {
-        setError(summary)
-        setMessage(null)
-      } else {
-        setMessage(summary)
-      }
+      setLastSyncStatus('running')
+      setLastSyncBatchId(job.batch_id)
+      await followRun(projectId, job.batch_id, 'import')
     } catch (err) {
       captureError(err, 'Import failed')
-      // Stay on preview so the user can retry without losing selection.
-    } finally {
-      setBusy(null)
+      setBusy(null) // stay on preview so the user can retry without losing the selection
     }
   }
 

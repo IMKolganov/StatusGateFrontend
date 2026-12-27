@@ -182,6 +182,7 @@ export type DatagateIntegration = {
   auto_sync_import_new?: boolean
   auto_sync_deactivate_removed?: boolean
   last_synced_at?: string | null
+  last_sync_started_at?: string | null
   last_sync_status?: string | null
   last_sync_error?: string | null
   last_sync_batch_id?: string | null
@@ -246,6 +247,11 @@ export type DatagateImportResponse = {
   deactivated?: number
   deleted?: number
   batch_id?: string | null
+}
+
+export type DatagateJobStart = {
+  batch_id: string
+  status: string
 }
 
 export type EntityChangeLog = {
@@ -485,6 +491,29 @@ export const api = {
     customFetch(`/api/admin/projects/${encodeURIComponent(projectId)}/datagate/import`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  /** Starts the import in the background (202); poll getDatagateIntegration for `last_sync_status`. */
+  startDatagateImport: (
+    projectId: string,
+    payload: {
+      sync_names: boolean
+      refresh_configs: boolean
+      import_new: boolean
+      deactivate_removed?: boolean
+      delete_removed?: boolean
+      server_ids?: number[] | null
+    },
+  ): Promise<DatagateJobStart> =>
+    customFetch(`/api/admin/projects/${encodeURIComponent(projectId)}/datagate/import/start`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  /** Starts the scheduled sync in the background (202); poll getDatagateIntegration for the outcome. */
+  startDatagateSync: (projectId: string): Promise<DatagateJobStart> =>
+    customFetch(`/api/admin/projects/${encodeURIComponent(projectId)}/datagate/sync/start`, {
+      method: 'POST',
     }),
 
   runDatagateSync: (projectId: string): Promise<DatagateImportResponse> =>
