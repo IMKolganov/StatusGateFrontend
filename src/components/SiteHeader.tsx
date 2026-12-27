@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { BrandLogo } from './BrandLogo'
+import { NewYearToggle } from './NewYearToggle'
 import { ThemeToggle } from './ThemeToggle'
 
 export function SiteHeader({ children }: { children: ReactNode }) {
@@ -32,6 +33,7 @@ export function SiteHeader({ children }: { children: ReactNode }) {
             {children}
           </nav>
           <div className="site-header__tools">
+            <NewYearToggle />
             <ThemeToggle />
             <button
               type="button"
