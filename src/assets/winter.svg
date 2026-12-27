@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="320" viewBox="0 0 300 320">
+  <defs>
+    <g id="fir">
+      <path d="M0 0L-29 66l12-3-24 47 17-4-29 54Q0 171 53 160l-29-54 17 4-24-47 12 3Z"/>
+      <path fill="#f3fbff" d="M0 0L-29 66l19-12 9 5 10-9 20 16ZM-17 63l-24 47 25-16 13 7 19-9 25 18-24-47 13 33-15-12-17 9-14-7-13 9Z"/>
+    </g>
+    <radialGradient id="halo">
+      <stop stop-color="#ffcc58" stop-opacity=".75"/><stop offset="1" stop-color="#ffd57e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g fill="#77afc9" opacity=".65">
+    <use href="#fir" transform="translate(12 80) scale(1.2)"/>
+    <use href="#fir" transform="translate(152 119) scale(.8)"/>
+    <use href="#fir" transform="translate(206 169) scale(.5)"/>
+  </g>
+  <path d="M0 207Q126 192 300 320H0" fill="#b9dbe8"/>
+  <use href="#fir" transform="translate(85 45) scale(1.22)" fill="#196778"/>
+  <g fill="none" stroke="#ffda94" stroke-width="2">
+    <path d="M56 110q23 10 54-12M45 157q42 10 76-20M31 221q51-1 100-32"/>
+  </g>
+  <g fill="#ff6c78">
+    <circle cx="74" cy="112" r="5"/><circle cx="103" cy="150" r="5"/><circle cx="62" cy="217" r="5"/>
+  </g>
+  <g fill="#ffdc67">
+    <circle cx="96" cy="106" r="4"/><circle cx="65" cy="158" r="4"/><circle cx="108" cy="202" r="5"/>
+    <circle cx="85" cy="40" r="39" fill="url(#halo)"/>
+    <path d="M85 22l5 11 13 2-10 9 3 13-11-7-11 7 3-13-10-9 13-2Z"/>
+  </g>
+  <use href="#fir" transform="translate(11 160) scale(.75)" fill="#24536d"/>
+  <use href="#fir" transform="translate(155 188) scale(.5)" fill="#317c90"/>
+  <path d="M0 236Q161 228 300 320H0" fill="#e1f4ff"/>
+  <path d="M0 289Q126 250 235 320H0" fill="#f5fbff"/>
+</svg>

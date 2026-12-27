@@ -23,7 +23,7 @@ function PublicHome() {
 
   return (
     <PublicLayout>
-      <header className="page-header">
+      <header className="page-header home-heading">
         <h1>System status</h1>
         <p className="page-lead">Select a project to view service health</p>
       </header>
